@@ -10,7 +10,7 @@ cfg = urllib.request.urlopen(BASE + "config.js").read().decode()
 URL = re.search(r"supabaseUrl: '([^']+)'", cfg).group(1); KEY = re.search(r"supabaseAnonKey: '([^']+)'", cfg).group(1)
 ok("config holds only the anon key", json.loads(__import__('base64').urlsafe_b64decode(KEY.split('.')[1] + '==')).get('role') == 'anon' and len(re.findall(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", cfg)) == 1)
 for t, col in [("social_plans_monthly", "month"), ("social_plans_friends", "circle")]:
-    for method, data in [("GET", None), ("POST", b"{}"), ("PATCH", b'{"note":"x"}'), ("DELETE", None)]:
+    for method, data in [("GET", None), ("POST", b"{}"), ("PATCH", b'{"meal_note":"x"}' if t.endswith("monthly") else b'{"note":"x"}'), ("DELETE", None)]:
         req = urllib.request.Request(f"{URL}/rest/v1/{t}?{col}=not.is.null" if method != "POST" else f"{URL}/rest/v1/{t}", data=data, method=method,
                                      headers={"apikey": KEY, "Authorization": "Bearer " + KEY, "Content-Type": "application/json"})
         try: urllib.request.urlopen(req); code = 200
