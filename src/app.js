@@ -1,4 +1,4 @@
-import { YEAR, CIRCLES, KINDS, dublinToday, fmtDate, monthCards, yearTally, tallyText, detailText, lastText, friendSections } from './logic.js?v=1';
+import { YEAR, CIRCLES, KINDS, dublinToday, fmtDate, parseDisplayDate, sortedRecipes, monthCards, yearTally, tallyText, detailText, lastText, friendSections } from './logic.js?v=1';
 import { makeBackend, seedIfEmpty, isMissingTable, T } from './data.js?v=1';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -7,7 +7,7 @@ const params = new URLSearchParams(location.search);
 const localToday = () => params.get('today') || dublinToday();   // YYYY-MM-DD, Europe/Dublin
 const PROJECT = 'rwbiizjwvyssdyxjuqan';
 const DASH = 'https://supabase.com/dashboard/project/' + PROJECT;
-const TABS = ['monthly', 'friends'];
+const TABS = ['monthly', 'friends', 'recipes'];
 const LS = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('sp.' + k) || 'null'); localStorage.setItem('sp.' + k, JSON.stringify(v)); } catch { return null; } };
 
 const be = makeBackend();
@@ -178,11 +178,74 @@ function openFriend(it, circle = 'closer') {
   if (isNew) $('#e-name', d).focus();
 }
 
+// ---------- Recipes (optional hobby log)
+function renderRecipes() {
+  const list = sortedRecipes(rows(T.recipes)), unavailable = state.db && state.db[T.recipes] === null;
+  let h = '<div class="intro"><h2>Recipes</h2><p>A little notebook for things you cook or bake. Add a recipe whenever you feel like it.</p>' +
+    (unavailable ? '' : '<button type="button" class="primary wide" data-add-recipe>+ Add recipe</button>') + '</div>';
+  if (unavailable) return h + '<div class="card conn-card" role="alert"><p>Your recipes couldn’t be loaded just now. Your other plans are still available.</p><button type="button" class="ghost" data-retry>Retry</button></div>';
+  if (!list.length) return h + '<p class="calm">Nothing here yet. Whenever you make a meal or try a bit of baking, you can jot it down here – along with any tweaks you’d like to remember.</p>';
+  h += list.map((r) => '<article class="card recipe" data-id="' + esc(r.id) + '">' +
+    '<div class="recipe-body" role="button" tabindex="0" data-edit-recipe aria-label="Edit ' + esc(r.name) + '">' +
+    '<h3>' + esc(r.name) + '</h3><div class="recipe-meta"><time datetime="' + esc(r.made_on) + '">' + esc(fmtDate(r.made_on)) + '</time>' +
+    '<span class="chip c-opt">' + (r.kind === 'baking' ? 'Baking' : 'Cooking') + '</span>' +
+    (r.make_again === true ? '<span class="chip c-done">Make again</span>' : r.make_again === false ? '<span class="chip c-opt">Probably not again</span>' : '') + '</div>' +
+    (r.note ? '<p class="recipe-note">' + esc(r.note) + '</p>' : '') + '</div>' +
+    '<div class="recipe-actions"><button type="button" class="ghost" data-edit-recipe aria-label="Edit recipe ' + esc(r.name) + '">Edit</button>' +
+    '<button type="button" class="ghost" data-delete-recipe aria-label="Delete recipe ' + esc(r.name) + '">Delete</button></div></article>').join('');
+  return h;
+}
+async function deleteRecipe(it, dialog) {
+  if (!it || !confirm('Delete ' + it.name + ' from your recipes?')) return;
+  if (dialog) dialog.close();
+  const { id, owner_id, created_at, updated_at, ...copy } = it;
+  const done = await act(() => be.remove(T.recipes, id));
+  if (done !== false) toast('Deleted ' + it.name, async () => { await be.insert(T.recipes, copy); await refresh(); });
+}
+function openRecipe(it) {
+  const isNew = !it; it ||= { made_on: localToday(), name: '', kind: 'cooking', note: '', make_again: null };
+  const again = it.make_again === true ? 'yes' : it.make_again === false ? 'no' : '';
+  let saving = false;
+  const d = sheet(head(isNew ? 'Add recipe' : 'Edit recipe') +
+    '<label class="field">Recipe name <input id="e-name" required maxlength="120" value="' + esc(it.name) + '" placeholder="e.g. vegetable soup or soda bread"></label>' +
+    '<div class="field"><label for="e-recipe-date">Date <small class="muted">dd/mm/yyyy</small></label>' +
+    '<div class="recipe-date"><input id="e-recipe-date" type="text" inputmode="numeric" autocomplete="off" required maxlength="10" placeholder="dd/mm/yyyy" value="' + esc(fmtDate(it.made_on)) + '">' +
+    '<span class="ghost recipe-calendar"><span aria-hidden="true">📅</span><input type="date" id="e-recipe-picker" aria-label="Choose date from calendar" value="' + esc(it.made_on) + '"></span></div></div>' +
+    '<fieldset class="field circles"><legend>Cooking or baking</legend>' + [['cooking', 'Cooking'], ['baking', 'Baking']].map(([v, l]) =>
+      '<label class="radio"><input type="radio" name="recipe-kind" value="' + v + '"' + (it.kind === v ? ' checked' : '') + '> <span>' + l + '</span></label>').join('') + '</fieldset>' +
+    '<label class="field">Note <small class="muted">optional</small><textarea id="e-note" rows="3" maxlength="1000" placeholder="e.g. flavours, changes or where the recipe came from">' + esc(it.note || '') + '</textarea></label>' +
+    '<fieldset class="field circles"><legend>Make again? <small class="muted">optional</small></legend><div class="recipe-again">' +
+    [['', 'Leave blank'], ['yes', 'Yes'], ['no', 'No']].map(([v, l]) =>
+      '<label class="radio"><input type="radio" name="make-again" value="' + v + '"' + (again === v ? ' checked' : '') + '> <span>' + l + '</span></label>').join('') + '</div></fieldset>' +
+    btns(isNew ? false : 'Delete'), async (d) => {
+    if (saving) return false;
+    const failForm = (msg) => { $('#e-err', d).textContent = msg; return false; };
+    const name = $('#e-name', d).value.trim(), made_on = parseDisplayDate($('#e-recipe-date', d).value);
+    const kind = ($('input[name=recipe-kind]:checked', d) || {}).value;
+    const note = $('#e-note', d).value.trim(), choice = ($('input[name=make-again]:checked', d) || {}).value || '';
+    if (!name) return failForm('Add a recipe name.');
+    if (name.length > 120) return failForm('Keep the recipe name to 120 characters or fewer.');
+    if (!made_on) return failForm('Add a valid date as dd/mm/yyyy.');
+    if (kind !== 'cooking' && kind !== 'baking') return failForm('Choose cooking or baking.');
+    if (note.length > 1000) return failForm('Keep the note to 1,000 characters or fewer.');
+    const patch = { made_on, name, kind, note: note || null, make_again: choice === 'yes' ? true : choice === 'no' ? false : null };
+    saving = true;
+    try {
+      if (isNew) await be.insert(T.recipes, patch); else await be.update(T.recipes, it.id, patch);
+    } finally { saving = false; }
+    return isNew ? 'Added ' + name : 'Saved';
+  });
+  $('#e-recipe-picker', d).onchange = (e) => { $('#e-recipe-date', d).value = fmtDate(e.target.value); };
+  $('#e-recipe-date', d).oninput = (e) => { $('#e-recipe-picker', d).value = parseDisplayDate(e.target.value) || ''; };
+  // delete from the edit sheet
+  if (!isNew) $('[data-delete]', d).onclick = () => deleteRecipe(it, d);
+  return d;
+}
 // ---------- main render
 function render() {
   header();
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === state.tab));
-  const fn = { monthly: renderMonthly, friends: renderFriends }[state.tab];
+  const fn = { monthly: renderMonthly, friends: renderFriends, recipes: renderRecipes }[state.tab];
   $('#view').innerHTML = connBanner() + fn();
 }
 
@@ -237,7 +300,7 @@ async function downloadBackup() {
 function openSettings() {
   const d = $('#settings');
   d.innerHTML = '<div class="sheet-head"><h2>Settings</h2><button type="button" class="x" data-close aria-label="Close">✕</button></div>' +
-    '<h3>Backup</h3><p class="muted small">A file with your 2027 months and your friends list.</p>' +
+    '<h3>Backup</h3><p class="muted small">A file with your 2027 months, your friends list and your recipes.</p>' +
     '<button type="button" class="ghost wide" id="backup" ' + (state.db ? '' : 'disabled') + '>⬇ Download backup</button>' +
     '<h3>Account</h3><p class="muted small">' + (be.kind === 'mock' ? 'Local mock data (this device only).' : 'Signed in as ' + esc(be.user?.email || '')) + '</p>' +
     '<button type="button" class="ghost wide" id="acct">' + (be.kind === 'mock' ? 'Reset mock data' : 'Sign out') + '</button>' +
@@ -272,6 +335,13 @@ view.addEventListener('click', async (e) => {
   const edit = e.target.closest('[data-month-edit]');
   if (edit) return openPlan(Number(edit.closest('[data-month]').dataset.month), edit.dataset.monthEdit);
   if (ds.addFriend !== undefined) return openFriend(null);
+  if (ds.addRecipe !== undefined) return openRecipe(null);
+  if (id && state.tab === 'recipes') {
+    const recipe = rows(T.recipes).find((x) => x.id === id);
+    if (ds.deleteRecipe !== undefined) return deleteRecipe(recipe);
+    if (e.target.closest('[data-edit-recipe]') && recipe) return openRecipe(recipe);
+    return;
+  }
   if (ds.caught !== undefined && id) return caughtToday(id);
   if (e.target.closest('[data-edit-friend]') && id) return openFriend(findFriend(id));
 });

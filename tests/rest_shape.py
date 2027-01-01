@@ -60,6 +60,27 @@ with sync_playwright() as p:
     posts = [l for l in log if l[0] == "POST" and l[1] == "social_plans_friends"]; bd = body_of(posts[0]) if posts else {}
     ok("add friend = POST with owner, name, circle", bd.get("owner_id") == UID and bd.get("name") == "Jo" and bd.get("circle") == "wider")
     ok("no page errors", not errs)
+    # Recipes through the real Supabase client, with a stubbed database
+    log.clear()
+    pg.click("[data-tab=recipes]"); pg.wait_for_selector("[data-add-recipe]")
+    pg.tap("[data-add-recipe]"); pg.fill("#e-name", "Soda bread"); pg.check('input[name=recipe-kind][value="baking"]')
+    pg.fill("#e-recipe-date", "09/02/2027"); pg.fill("#e-note", "Lovely crust"); pg.check('input[name=make-again][value="yes"]')
+    pg.locator("#edit-sheet button.primary").tap(); pg.wait_for_timeout(600)
+    posts = [l for l in log if l[0] == "POST" and l[1] == "social_plans_recipes"]; bd = body_of(posts[0]) if posts else {}
+    ok("add recipe = POST with owner and recipe fields", bd.get("owner_id") == UID and bd.get("name") == "Soda bread" and bd.get("kind") == "baking" and bd.get("made_on") == "2027-02-09" and bd.get("note") == "Lovely crust" and bd.get("make_again") is True and "circle" not in bd)
+    TABLE["social_plans_recipes"] = [{"id": "44444444-4444-4444-8444-444444444444", "owner_id": UID, "name": "Soda bread", "kind": "baking", "made_on": "2027-02-09", "note": None, "make_again": None, "created_at": "2027-02-09T12:00:00Z"}]
+    pg.goto(BASE + "?today=2027-02-10&tab=recipes"); pg.wait_for_selector(".recipe")
+    ok("recipes load = GET newest first", any(l[0] == "GET" and l[1] == "social_plans_recipes" and l[2].get("order", [""])[0].startswith("made_on.desc") for l in log))
+    log.clear()
+    pg.tap("button[data-edit-recipe]"); pg.fill("#e-name", "Brown soda bread"); pg.locator("#edit-sheet button.primary").tap(); pg.wait_for_timeout(600)
+    pats = [l for l in log if l[0] == "PATCH" and l[1] == "social_plans_recipes"]
+    ok("edit recipe = PATCH by id", pats and pats[0][2].get("id") == ["eq.44444444-4444-4444-8444-444444444444"] and body_of(pats[0]).get("name") == "Brown soda bread" and body_of(pats[0]).get("make_again", "missing") is None)
+    pg.on("dialog", lambda d: d.accept())
+    pg.tap("[data-delete-recipe]"); pg.wait_for_timeout(600)
+    dels = [l for l in log if l[0] == "DELETE" and l[1] == "social_plans_recipes"]
+    ok("delete recipe = DELETE by id", dels and dels[0][2].get("id") == ["eq.44444444-4444-4444-8444-444444444444"])
+    ok("recipes: no page errors", not errs)
+
     # brand-new account: no months -> client seeds the 12 months of 2027, friends stay empty
     TABLE["social_plans_monthly"] = []; TABLE["social_plans_friends"] = []
     log.clear(); pg.goto(BASE + "?today=2027-02-10&tab=monthly"); pg.wait_for_timeout(1500)

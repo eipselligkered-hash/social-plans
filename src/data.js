@@ -3,7 +3,7 @@
 //              insert(table, row), update(table, id, patch), remove(table, id), saveMonth(year, month, patch), seedMonths(rows), onChange(cb)
 import { MONTH_SEED } from './seed.js?v=1';
 import { YEAR } from './logic.js?v=1';
-export const T = { monthly: 'social_plans_monthly', friends: 'social_plans_friends' };
+export const T = { monthly: 'social_plans_monthly', friends: 'social_plans_friends', recipes: 'social_plans_recipes' };
 export const TABLES = Object.values(T);
 export const isMissingTable = (err) => err?.code === 'PGRST205' || err?.code === '42P01' || /could not find the table|does not exist/i.test(String(err?.message || ''));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2));
@@ -25,6 +25,7 @@ export class MockBackend {
   async init() {
     try { this.db = JSON.parse(localStorage.getItem(this.key) || 'null'); } catch { this.db = null; }
     this.db ||= Object.fromEntries(TABLES.map((t) => [t, []]));
+    this.db[T.recipes] ||= [];
     this.save();
     window.addEventListener('storage', (e) => { if (e.key === this.key && e.newValue) { this.db = JSON.parse(e.newValue); this.cbs.forEach((f) => f()); } });
     return true;
@@ -32,7 +33,7 @@ export class MockBackend {
   save() { localStorage.setItem(this.key, JSON.stringify(this.db)); }
   async signIn() {} async verifyCode() {} async signOut() {}
   async load() { return structuredClone(this.db); }
-  async insert(t, row) { const r = { id: uid(), created_at: now(), updated_at: now(), ...FRIEND_DEFAULTS, ...row }; this.db[t].push(r); this.save(); return structuredClone(r); }
+  async insert(t, row) { const r = { id: uid(), created_at: now(), updated_at: now(), ...(t === T.recipes ? { note: null, make_again: null } : FRIEND_DEFAULTS), ...row }; this.db[t].push(r); this.save(); return structuredClone(r); }
   async update(t, id, patch) { const r = this.db[t].find((x) => x.id === id); if (!r) throw new Error('Not found'); Object.assign(r, patch, { updated_at: now() }); this.save(); return structuredClone(r); }
   async remove(t, id) { this.db[t] = this.db[t].filter((x) => x.id !== id); this.save(); }
   async saveMonth(year, month, patch) {
@@ -73,11 +74,21 @@ export class SupabaseBackend {
   async signOut() { await this.sb.auth.signOut(); }
   async q(p) { const { data, error } = await p; if (error) throw error; return data; }
   async load() {
-    const [monthly, friends] = await Promise.all([
+    const [monthly, friends, recipes] = await Promise.all([
       this.q(this.sb.from(T.monthly).select('*').order('year').order('month')),
       this.q(this.sb.from(T.friends).select('*').order('name')),
+      // the optional recipe log shouldn't stop the other tabs from loading
+      this.loadRecipes().catch(() => null),
     ]);
-    return { [T.monthly]: monthly, [T.friends]: friends };
+    return { [T.monthly]: monthly, [T.friends]: friends, [T.recipes]: recipes };
+  }
+  async loadRecipes() {
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await this.q(this.sb.from(T.recipes).select('*').order('made_on', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, from + 999));
+      all.push(...page);
+      if (page.length < 1000) return all;
+    }
   }
   async insert(t, row) { return this.q(this.sb.from(t).insert({ id: uid(), owner_id: this.user?.id, ...row }).select().single()); }
   async update(t, id, patch) { return this.q(this.sb.from(t).update(patch).eq('id', id).select().single()); }

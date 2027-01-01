@@ -24,6 +24,19 @@ export function fmtDate(isoStr, { long = false } = {}) {
   const d = parse(isoStr), s = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
   return long ? `${DAYS[d.getUTCDay()]} ${s}` : s;
 }
+// dd/mm/yyyy from the recipe form -> YYYY-MM-DD, or null if it isn't a real date
+export function parseDisplayDate(text) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(text ?? '').trim());
+  if (!m) return null;
+  const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
+  if (y < 1000 || mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return null;
+  return `${y}-${pad(mo)}-${pad(d)}`;
+}
+// newest date first; on the same day, the most recently added comes first
+export function sortedRecipes(list) {
+  return [...list].sort((a, b) => String(b.made_on || '').localeCompare(String(a.made_on || '')) ||
+    (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0));
+}
 export const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
 export function addMonths(s, n) {   // calendar months; 31/03 − 1 month = 28/02 (or 29/02)
   const d = parse(s), day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n);

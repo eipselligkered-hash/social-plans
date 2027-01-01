@@ -21,7 +21,7 @@ with sync_playwright() as p:
     ok("header date dd/mm/yyyy", "Sunday 27/12/2026" in pg.inner_text("#today"))
     ok("title", pg.title() == "Social plans 2027")
     tabs = pg.locator(".tabs button").all_inner_texts()
-    ok("two tabs: 2027 Monthly, Friends", len(tabs) == 2 and "2027 Monthly" in tabs[0] and "Friends" in tabs[1])
+    ok("three tabs: 2027 Monthly, Friends, Recipes", len(tabs) == 3 and "2027 Monthly" in tabs[0] and "Friends" in tabs[1] and "Recipes" in tabs[2])
     names = pg.locator(".month h3").all_inner_texts()
     ok("12 months January..December 2027", len(names) == 12 and names[0] == "January 2027" and names[-1] == "December 2027")
     ok("no month highlighted outside 2027", pg.locator(".month.current").count() == 0)
